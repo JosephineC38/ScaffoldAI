@@ -1,5 +1,8 @@
 import streamlit as st
 from account_access import account_login, admin_sidebar, user_sidebar, ta_sidebar
+from st_supabase_connection import SupabaseConnection
+# Initialize connection.
+conn = st.connection("supabase",type=SupabaseConnection)
 
 # -----------------------------------------------------------------------------
 # VARIABLE SETUP
@@ -39,17 +42,29 @@ updateSlides = [
     {"SlideNum": "8", "desc": "Review recent class slides & notes."}
 ]
 
+rows = conn.table("lectures_page").select("*").order("chapter", desc=False).execute()
+
 # -----------------------------------------------------------------------------
 # FRONT END FUNCTIONS
 # -----------------------------------------------------------------------------
 def updateSlide(chapter_index):
-    slide_key = f"chap{chapter_index + 1}Update"
+    chapter_number = chapter_index + 1
+    slide_key = f"chap{chapter_number}Update"
     new_url = st.session_state.get(slide_key, "")
     if new_url:
-        st.session_state[f"chap{chapter_index + 1}"] = new_url
-        st.success(f"Chapter {chapter_index + 1} slides updated successfully!")
+        matching_rows = [
+            row for row in rows.data
+            if str(row.get("chapter")) == str(chapter_number)
+        ]
+        if len(matching_rows) != 1:
+            st.error(f"Could not identify one Supabase record for Chapter {chapter_number}.")
+            return
+
+        conn.table("lectures_page").update({"link": new_url}).eq("id", matching_rows[0]["id"]).execute()
+        st.session_state[f"chap{chapter_number}"] = new_url
+        st.success(f"Chapter {chapter_number} slides updated successfully!")
     else:
-        st.warning(f"Please enter a valid URL for Chapter {chapter_index + 1} slides.")
+        st.warning(f"Please enter a valid URL for Chapter {chapter_number} slides.")
 
 # -----------------------------------------------------------------------------
 # LECTURES PAGE
@@ -69,41 +84,18 @@ def lec_update():
                     st.button(f"Update Chapter {col['SlideNum']} Slides", key=f"chap{col['SlideNum']}UpdateButton", on_click=lambda i=i: updateSlide(i))
 
 def lectures():
+    if not rows.data:
+        st.info("No lectures found.")
+
     with st.expander("Lecture Quick Views"):
-        st.page_link(st.session_state.chap1, label="Chapter 1 - Introduction and Basic Concepts")
-        st.page_link(st.session_state.chap2, label="Chapter 2 - Energy, Energy Transfer, and General Energy Analysis")
-        st.page_link(st.session_state.chap3, label="Chapter 3 - Properties of Pure Substances")
-        st.page_link(st.session_state.chap4, label="Chapter 4 - Energy Analysis of a Closed System")
-        st.page_link(st.session_state.chap5, label="Chapter 5 - Mass and Energy Analysis of Control Volume")
-        st.page_link(st.session_state.chap6, label="Chapter 6 - The Second Law of Thermodynamics")
-        st.page_link(st.session_state.chap7, label="Chapter 7 - Entropy")
-        st.page_link(st.session_state.chap8, label="Chapter 8 - Cycle")
+        for row in rows.data:
+            st.page_link(f"{row['link']}", label=f"{row['title']}")
 
     st.write("---")
 
-    with st.expander("Chapter 1 - Introduction and Basic Concepts"):
-        st.iframe(st.session_state.chap1, height=600)
-
-    with st.expander("Chapter 2 - Energy, Energy Transfer, and General Energy Analysis"):
-        st.iframe(st.session_state.chap2, height=600)
-
-    with st.expander("Chapter 3 - Properties of Pure Substances"):
-        st.iframe(st.session_state.chap3, height=600)
-
-    with st.expander("Chapter 4 - Energy Analysis of a Closed System"):
-        st.iframe(st.session_state.chap4, height=600)
-
-    with st.expander("Chapter 5 - Mass and Energy Analysis of Control Volume"):
-        st.iframe(st.session_state.chap5, height=600)
-
-    with st.expander("Chapter 6 - The Second Law of Thermodynamics"):
-        st.iframe(st.session_state.chap6, height=600)
-
-    with st.expander("Chapter 7 - Entropy"):
-        st.iframe(st.session_state.chap7, height=600)
-
-    with st.expander("Chapter 8 - Cycle"):
-        st.iframe(st.session_state.chap8, height=600)
+    for row in rows.data:
+        with st.expander(f"{row['title']}"):
+            st.iframe(f"{row['link']}", height=600)
 
 # -----------------------------------------------------------------------------
 # SIDEBAR & AUTHENTICATION

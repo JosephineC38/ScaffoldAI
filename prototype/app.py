@@ -131,7 +131,13 @@ def submit_text():
     converter = LatexNodes2Text()
     user_input = converter.latex_to_text(st.session_state.get("user_text", "").strip())
     if user_input:
-        response, topic, diagnostics = generate_response(user_input, st.session_state["conversation_history"], st.session_state["mode"])
+        uploaded_file = st.session_state.get(str(st.session_state.upload_key))
+        response, topic, diagnostics = generate_response(
+            user_input,
+            st.session_state["conversation_history"],
+            st.session_state["mode"],
+            uploaded_image=uploaded_file,
+        )
         st.session_state["output"] = response
         st.session_state["conversation_history"].append({"role": "user", "content": user_input})
         st.session_state["conversation_history"].append({"role": "assistant", "content": response})
@@ -159,7 +165,6 @@ def submit_text():
         st.session_state["last_log_timestamp"] = timestamp
 
         # Image to log if uploaded
-        uploaded_file = st.session_state.get(str(st.session_state.upload_key))
         if uploaded_file is not None:
             image_path = os.path.join(LOG_DIR, uploaded_file.name)
             with open(image_path, "wb") as f:
@@ -247,8 +252,8 @@ def update_activity():
 def main_page():
 # --- ScaffoldAI INTERFACE ---
     if st.session_state["user_authenticated"]:
-        user_input = st.text_area(key="user_text", label="Type something here...", placeholder="Type something here...",
-                                    help="This is a text input field for user interaction.", height="content")
+        user_input = st.text_input(key="user_text", label="Type something here...", placeholder="Type something here...",
+                                    help="This is a text input field for user interaction.")
 
         latexCont = st.container()
         if st.session_state.show_latex:
@@ -314,38 +319,26 @@ def main_page():
 
         # --- COURSE MATERIALS SECTION ---
         st.markdown("<p style='text-align: center; color: gray;'>Access different course materials</p>", unsafe_allow_html=True)
-        material_cols = st.columns(5)
+        material_cols = st.columns(4)
 
         materials = [
-            {"title": "📚 Lectures", "desc": "Review recent class slides."},
-            {"title": "📝 Quizzes", "desc": "Practice sets and mock exams."},
-            {"title": "🔬 Recitations", "desc": "Check recitation questions."},
-            {"title": "📖 Syllabus", "desc": "Review the class syllabus."},
-            {"title": "📖 Survey", "desc": "Take the course survey."}
+            {"title": "📚 Lectures", "desc": "Review recent class slides.", "page": "pages/lectures.py"},
+            {"title": "🔬 Recitations", "desc": "Check recitation questions.", "page": "pages/recitations.py"},
+            {"title": "📖 Syllabus", "desc": "Review the class syllabus.", "page": "pages/syllabus.py"},
+            {"title": "📖 Survey", "desc": "Take the course survey.", "page": "pages/survey.py"},
         ]
 
-        for i, col in enumerate(material_cols):
+        for i, (material, col) in enumerate(zip(materials, material_cols)):
             with col:
                 with st.container(border=True):
-                    st.markdown(f"### {materials[i]['title']}")
-                    st.write(materials[i]['desc'])
+                    st.markdown(f"### {material['title']}")
+                    st.write(material['desc'])
                     if st.button("Open", key=f"mat_btn_{i}", use_container_width=True):
                         openPage = st.empty()
-                        openPage.info(f"Opening {materials[i]['title']}...")
+                        openPage.info(f"Opening {material['title']}...")
                         sleep(1) #Update later to sync with actual page load
                         openPage.empty()
-                        
-                        # Rewrite Later
-                        if i == 0:
-                            st.switch_page("pages/lectures.py")
-                        elif i == 1:
-                            st.switch_page("pages/quizzes.py")
-                        elif i == 2:
-                            st.switch_page("pages/recitations.py")
-                        elif i == 3:
-                            st.switch_page("pages/syllabus.py")
-                        elif i == 4:
-                            st.switch_page("pages/survey.py")
+                        st.switch_page(material["page"])
         
 
 # -----------------------------------------------------------------------------

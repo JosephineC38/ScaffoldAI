@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import logging
 import streamlit as st
 from pathlib import Path
@@ -336,8 +337,54 @@ def pass_two(user_input: str, pass_one_diagnosis: str, topic: str, conversation_
     raise NotImplementedError(f"Mode '{mode}' not yet implemented")
   return handler(user_input, pass_one_diagnosis, topic, conversation_history, verification, system_prompt)
 
-def generate_response(user_input: str, conversation_history, mode: str):
+def _describe_uploaded_image(uploaded_image):
+  if uploaded_image is None:
+    return ""
+
+  try:
+    image_bytes = uploaded_image.getvalue()
+    image_type = uploaded_image.type or "image/png"
+    encoded = base64.b64encode(image_bytes).decode("utf-8")
+
+    image_prompt = (
+      "Describe the depicted subject and relevant details in 1-3 sentences "
+      "for a thermodynamics tutor. Identify the physical topic, devices, "
+      "processes, quantities, equations, labels, and any student work that "
+      "are visible. State clearly if the image appears unrelated to "
+      "thermodynamics or if its subject is uncertain. Do not infer missing "
+      "labels or values."
+    )
+
+    response = client.chat.completions.create(
+      model="gpt-4o-mini",
+      messages=[{
+        "role": "user",
+        "content": [
+          {"type": "text", "text": image_prompt},
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": f"data:{image_type};base64,{encoded}"
+            }
+          }
+        ]
+      }],
+      max_tokens=150,
+      temperature=0.2,
+    )
+    return response.choices[0].message.content.strip()
+  except Exception as exc:  # pragma: no cover - best-effort vision fallback
+    logger.warning("Image description failed for generate_response: %s", exc, exc_info=True)
+    return "The user uploaded an image, but the visual context could not be extracted."
+
+
+def generate_response(user_input: str, conversation_history, mode: str, uploaded_image=None):
   turn_usage.reset()
+
+  image_context = _describe_uploaded_image(uploaded_image)
+  effective_input = user_input
+  if image_context:
+    effective_input = f"{user_input}\n\nImage context: {image_context}".strip()
 
   # Scope gate runs before Pass 1 classification, on every turn (not just the
   # opening one) — a topic that's out of bounds shouldn't be answered whether
@@ -345,7 +392,7 @@ def generate_response(user_input: str, conversation_history, mode: str):
   # of that routing entirely rather than being patched into one branch. The
   # redirect itself is a fixed string, not model generation — see
   # scope_check.REDIRECT_MESSAGE.
-  if not check_scope(user_input, conversation_history):
+  if not check_scope(user_input, conversation_history, image_context):
     diagnostics = {
       "classification": "OUT_OF_SCOPE",
       "reasoning_gap": None,
@@ -355,14 +402,14 @@ def generate_response(user_input: str, conversation_history, mode: str):
     }
     return REDIRECT_MESSAGE, "Out of Scope", diagnostics
 
-  topic, diagnosis = pass_one(user_input, conversation_history)
+  topic, diagnosis = pass_one(effective_input, conversation_history)
   diagnosis_dict = json.loads(diagnosis)
   classification = diagnosis_dict.get("classification")
 
   # Deterministic override, scoped to IRL only (IPS/CONFIRMATION already
   # require an existing attempt/result in view per their own pass_one rules,
   # so they're left untouched). See has_problem_context() above for why.
-  if classification == "IRL" and not has_problem_context(conversation_history, user_input):
+  if classification == "IRL" and not has_problem_context(conversation_history, effective_input):
     classification = "CONCEPTUAL"
     diagnosis_dict["classification"] = classification
     diagnosis = json.dumps(diagnosis_dict)
@@ -381,7 +428,7 @@ def generate_response(user_input: str, conversation_history, mode: str):
   # does not pass conversation_history into verify_answer itself — see
   # _extract_verification_inputs.
   raw_flag = diagnosis_dict.get("has_proposed_answer")
-  has_proposed_answer = raw_flag if isinstance(raw_flag, bool) else contains_proposed_answer(user_input)
+  has_proposed_answer = raw_flag if isinstance(raw_flag, bool) else contains_proposed_answer(effective_input)
   # Normalize back onto the diagnosis so downstream mode handlers read a real
   # bool rather than re-deriving it or tripping over a missing key.
   diagnosis_dict["has_proposed_answer"] = has_proposed_answer
@@ -398,10 +445,10 @@ def generate_response(user_input: str, conversation_history, mode: str):
   # fire and the turn routes to the Socratic branch.
   verification = None
   if has_proposed_answer and proposed_value:
-    problem_statement, student_answer = _extract_verification_inputs(user_input, conversation_history)
+    problem_statement, student_answer = _extract_verification_inputs(effective_input, conversation_history)
     verification = verify_answer(problem_statement, student_answer, topic, proposed_value)
 
-  system_response, gave_direct_answer = pass_two(user_input, diagnosis, topic, conversation_history, mode, verification)
+  system_response, gave_direct_answer = pass_two(effective_input, diagnosis, topic, conversation_history, mode, verification)
 
   if not gave_direct_answer and contains_phrase(system_response):
     system_response = pass_three(system_response, topic)

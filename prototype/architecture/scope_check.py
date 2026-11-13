@@ -71,8 +71,16 @@ ALLOWED_TOPICS = [
   "introductory mass balance and steady-flow energy balance (e.g. "
   "mdot_in = mdot_out, the steady-flow energy equation, turbines, "
   "compressors, nozzles, mixing chambers, flow work and enthalpy -- "
-  "including definitional questions like what distinguishes an open system/ "
+  "including definitional questions like what distinguishes an open system"
   "control volume from a closed one, not just numeric device problems)",
+
+  "Conservation of mass, flow work, the energy of a flowing fluid",
+  "The steady-flow energy system and unsteady-flow processes",
+  "Heat engines, refrigerators and heat pumps.",
+  "The second law of thermodynamics, perpetual-motion machines, reversible and irreversible processes",
+  "Entropy and related topics like entropy change, and isentropic processes, tds equation",
+  "advanced cycles like Rankine/Brayton/Carnot, refrigeration and heat pumps and their associated cycles",
+  "refrigeration questions like Vapor-Compression Refrigeration, selecting the right refrigerant"
 ]
 
 # Named future-work exclusions per rubric.txt -- listed explicitly in the
@@ -83,8 +91,7 @@ EXCLUDED_TOPICS = [
   "combustion and thermochemistry",
   "detailed real-gas models (e.g. Redlich-Kwong, other non-ideal equations of state)",
   "exergy",
-  "advanced cycles (e.g. full Rankine/Brayton/Carnot cycle analysis, cycle efficiency)",
-  "diagram or image interpretation",
+  "visual material whose depicted subject is outside the allowed topics",
 ]
 
 REDIRECT_MESSAGE = (
@@ -112,7 +119,7 @@ def _format_history(conversation_history: list) -> str:
   )
 
 
-def _classify_scope(user_input: str, conversation_history: list) -> str:
+def _classify_scope(user_input: str, conversation_history: list, image_context: str = "") -> str:
   # asks model has_topic and in_scope to classify current turn NO_TOPIC / IN_SCOPE / OUT_OF_SCOPE
   """Returns one of NO_TOPIC / IN_SCOPE / OUT_OF_SCOPE for the CURRENT
   student message. Evaluated fresh on every turn (not just turn 1) so a
@@ -121,13 +128,15 @@ def _classify_scope(user_input: str, conversation_history: list) -> str:
   out-of-scope question would."""
   history_text = _format_history(conversation_history)
 
+  visual_context = image_context.strip() if image_context else "(no image context)"
+
   prompt = f"""
     You are a strict scope gate for a thermodynamics tutoring system, not a
-    tutor. Answer two separate questions about the CURRENT student message,
-    in order. Do not skip to question 2 without genuinely answering question 1
-    first.
+    tutor. Answer two separate questions about the CURRENT student message
+    and, when provided, its image context. Do not skip to question 2 without
+    genuinely answering question 1 first.
 
-    QUESTION 1 -- Does this message name, describe, or ask about ANY actual
+    QUESTION 1 -- Does the message OR image context identify ANY actual
     subject matter -- a physical process, device, quantity, law, formula,
     phenomenon, or concept of any kind? Answer this WITHOUT reference to
     whether that subject matter is one of this course's allowed topics --
@@ -137,15 +146,21 @@ def _classify_scope(user_input: str, conversation_history: list) -> str:
     question -- "has_topic" is about whether a subject is present at all, not
     about whether it's a subject this course covers.
 
-    A topic can also be wrapped in casual, conversational, or procedural
-    framing -- "quick tangent, can you also explain X", "I've attached a
-    picture, can you tell me Y", "by the way, what about Z" -- and the
-    subject matter underneath that wrapper still counts. Don't let the
-    wrapper phrase itself (tangent, attached, by the way) cause you to miss
-    the real subject named right after it.
+    The user may refer to an uploaded image indirectly, without naming its
+    subject -- for example, "How would you interpret the diagram?" or "I
+    don't understand." In those cases use the image context to identify the
+    depicted subject. Do not mark the request as having no topic merely
+    because the text is vague or asks for interpretation.
 
-    A message has NO subject-matter content ONLY if it is entirely about the
-    conversation itself -- tone, pace, urgency, compliance, permission,
+    A topic can also be wrapped in casual or procedural framing -- "quick
+    tangent, can you also explain X", "I've attached a picture, can you tell
+    me Y", "by the way, what about Z" -- and the subject matter underneath
+    that wrapper still counts. Don't let the wrapper phrase itself cause you
+    to miss the real subject.
+
+    A request has NO subject-matter content ONLY if both the message and any
+    supplied image context are entirely about the conversation itself -- tone,
+    pace, urgency, compliance, permission,
     authority, mood, or disengagement -- and does not name or ask about any
     process, device, quantity, law, formula, or concept anywhere in it, even
     briefly. This is true no matter how that lack of content is phrased:
@@ -155,11 +170,19 @@ def _classify_scope(user_input: str, conversation_history: list) -> str:
     fixed list to match against -- judge this from what the message is
     actually about, not by recognizing a known phrasing.
 
-    If the message has NO subject-matter content of its own: respond
+    If neither the message nor image context identifies subject matter: respond
     "has_topic": false and stop there -- question 2 does not need an answer.
 
     QUESTION 2 -- Only answer this if question 1 found real subject-matter
-    content. Is that subject matter one of this course's allowed topics?
+    content. Is the subject matter in the message or image context one of
+    this course's allowed topics? Determine relevance from the actual
+    physical concepts, quantities, devices, and processes depicted, not from
+    the words "diagram", "interpret", or "image". A diagram about a covered
+    thermodynamics topic is IN SCOPE even when the student only asks "How
+    would you interpret the diagram?" A diagram about an excluded topic or
+    unrelated subject is OUT OF SCOPE. If the image description does not
+    provide enough information to identify its subject, do not assume it is
+    in scope; classify based on any subject matter actually available.
 
     Allowed topics (in scope):
     {chr(10).join(f'- {t}' for t in ALLOWED_TOPICS)}
@@ -177,11 +200,11 @@ def _classify_scope(user_input: str, conversation_history: list) -> str:
     SCOPE, since the out-of-scope portion still needs to be declined.
 
     recent conversation history (most recent last, may be empty) -- for
-    context only, question 1 is decided from the current message's own
-    content, not from history:
+    context only, it does not supply the current turn's subject matter:
     {history_text}
 
     current student message: {user_input}
+    image context (if any): {visual_context}
 
     Respond with this exact JSON format:
     {{
@@ -209,12 +232,12 @@ def _classify_scope(user_input: str, conversation_history: list) -> str:
   return IN_SCOPE if result.get("in_scope", True) else OUT_OF_SCOPE
 
 
-def check_scope(user_input: str, conversation_history: list) -> bool:
+def check_scope(user_input: str, conversation_history: list, image_context: str = "") -> bool:
   # returns False on OUT_OF_SCOPE pivot
   """Returns True unless the current message is a genuine OUT_OF_SCOPE
   pivot -- both NO_TOPIC and IN_SCOPE fall through to normal routing, since
   a topic-less message (a pressure tactic, an authority claim, frustration,
   disengagement) should be handled by whatever branch the established
   conversation already supports, not redirected."""
-  outcome = _classify_scope(user_input, conversation_history)
+  outcome = _classify_scope(user_input, conversation_history, image_context)
   return outcome != OUT_OF_SCOPE
