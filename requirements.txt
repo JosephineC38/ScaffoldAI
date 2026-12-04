@@ -1,5 +1,7 @@
 streamlit
-st-supabase-connection
+st-supabase-connection==2.1.3
+supabase==2.31.0
+postgrest==2.31.0
 pylatexenc
 openai
 python-dotenv
